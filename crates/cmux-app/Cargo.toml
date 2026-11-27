@@ -21,3 +21,7 @@ dirs = "6"
 
 [target.'cfg(windows)'.dependencies]
 winrt-notification = "0.5"
+# eframe ativa o wgpu sem nenhum backend gráfico (default-features = false),
+# o que faz a app rebentar ao arrancar ("No wgpu backend feature...").
+# O dx12 é o backend nativo do Windows.
+wgpu = { version = "25", features = ["dx12"] }
