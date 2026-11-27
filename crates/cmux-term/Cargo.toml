@@ -1,0 +1,10 @@
+[package]
+name = "cmux-term"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Terminal backend for cmux-windows: Windows ConPTY via portable-pty and a terminal grid via alacritty_terminal"
+
+[dependencies]
+portable-pty = "0.8"
+alacritty_terminal = "0.25"
