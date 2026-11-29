@@ -961,7 +961,7 @@ impl eframe::App for CmuxApp {
         ctx.request_repaint_after(Duration::from_millis(30));
     }
 
-    fn on_exit(&mut self) {
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         self.save_session();
     }
 }
