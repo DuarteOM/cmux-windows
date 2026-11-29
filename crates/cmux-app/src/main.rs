@@ -108,7 +108,7 @@ fn run_gui() {
 
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_title("cmux-windows")
+            .with_title("cmux")
             .with_inner_size([1280.0, 800.0]),
         // 2026-11-29: wgpu/DirectX crasha no arranque neste PC
         // (0xC0000005 em vertdll.dll). OpenGL (glow) evita esse caminho.

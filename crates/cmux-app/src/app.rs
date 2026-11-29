@@ -11,7 +11,7 @@ use cmux_core::osc::{OscEvent, OscScanner};
 use cmux_core::session::{self, SavedTab, SessionSnapshot};
 use cmux_term::grid::TerminalGrid;
 use cmux_term::pty::PtySession;
-use egui::{Align2, Color32, FontFamily, FontId, Frame, Key, Rect, Sense, Stroke, Ui, Vec2};
+use egui::{Align, Align2, Color32, FontFamily, FontId, Frame, Key, Layout, Rect, RichText, Sense, Stroke, Ui, Vec2};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::mpsc::Receiver;
@@ -101,7 +101,8 @@ struct RenderCtx {
     font_id_bold: FontId,
     char_w: f32,
     line_h: f32,
-    bg: Color32,
+    surface: Color32,
+    border: Color32,
     accent: Color32,
     cursor_color: Color32,
 }
@@ -247,7 +248,8 @@ pub struct CmuxApp {
     clipboard: Option<arboard::Clipboard>,
     last_branch_refresh: Instant,
     fg: [u8; 3],
-    bg: [u8; 3],
+    surface: [u8; 3],
+    border: [u8; 3],
     accent: [u8; 3],
     cursor_color: [u8; 3],
 }
@@ -259,15 +261,24 @@ impl CmuxApp {
         // install.
         let config = Config::load();
         let keymap = KeyMap::from_config(&config.keys);
-        let fg = parse_hex_color(&config.theme.foreground).unwrap_or([205, 214, 244]);
-        let bg = parse_hex_color(&config.theme.background).unwrap_or([30, 30, 46]);
+        let fg = parse_hex_color(&config.theme.foreground).unwrap_or([232, 232, 236]);
+        let bg = parse_hex_color(&config.theme.background).unwrap_or([10, 10, 13]);
+        let surface = parse_hex_color(&config.theme.surface).unwrap_or([20, 20, 25]);
+        let border = parse_hex_color(&config.theme.border).unwrap_or([35, 35, 41]);
         let accent = parse_hex_color(&config.theme.accent).unwrap_or([76, 113, 242]);
-        let cursor_color = parse_hex_color(&config.theme.cursor).unwrap_or([245, 224, 220]);
+        let cursor_color = parse_hex_color(&config.theme.cursor).unwrap_or([232, 232, 236]);
+        let selection = parse_hex_color(&config.theme.selection).unwrap_or([38, 38, 51]);
 
         let mut visuals = egui::Visuals::dark();
         visuals.panel_fill = egui_color(bg);
         visuals.window_fill = egui_color(bg);
         visuals.extreme_bg_color = egui_color(bg);
+        visuals.window_corner_radius = 6.0.into();
+        visuals.selection.bg_fill = egui_color(selection);
+        visuals.selection.stroke = Stroke::new(1.0_f32, egui_color(accent));
+        visuals.widgets.inactive.bg_fill = egui_color(border);
+        visuals.widgets.hovered.bg_fill = egui_color(selection);
+        visuals.widgets.active.bg_fill = egui_color(selection);
         cc.egui_ctx.set_visuals(visuals);
 
         let mut app = Self {
@@ -287,7 +298,8 @@ impl CmuxApp {
             clipboard: arboard::Clipboard::new().ok(),
             last_branch_refresh: Instant::now(),
             fg,
-            bg,
+            surface,
+            border,
             accent,
             cursor_color,
         };
@@ -316,6 +328,8 @@ impl CmuxApp {
         if !restored {
             let home = dirs::home_dir();
             app.new_tab(tab_name_for(&home), home);
+            // Open like cmux: two terminals side by side from the start.
+            app.split_focused(SplitDirection::Vertical);
         }
         app
     }
@@ -330,7 +344,7 @@ impl CmuxApp {
             &self.config.shell_args,
             cwd.clone(),
             self.fg,
-            self.bg,
+            self.surface,
         );
         self.panes.insert(pane_id, session);
         self.tabs.push(Tab::new(tab_id, name, pane_id, cwd));
@@ -380,7 +394,7 @@ impl CmuxApp {
         self.next_pane_id += 1;
         let shell = self.config.shell.clone();
         let shell_args = self.config.shell_args.clone();
-        let session = PaneSession::spawn(&shell, &shell_args, cwd.clone(), self.fg, self.bg);
+        let session = PaneSession::spawn(&shell, &shell_args, cwd.clone(), self.fg, self.surface);
         self.panes.insert(new_id, session);
         self.tabs[self.active_tab].split_pane(target, direction, new_id, cwd);
     }
@@ -733,7 +747,8 @@ impl CmuxApp {
                     font_id_bold,
                     char_w: char_w.max(1.0),
                     line_h: line_h.max(1.0),
-                    bg: egui_color(self.bg),
+                    surface: egui_color(self.surface),
+                    border: egui_color(self.border),
                     accent: egui_color(self.accent),
                     cursor_color: egui_color(self.cursor_color),
                 };
@@ -763,12 +778,28 @@ impl CmuxApp {
         let mut show_notifications = false;
         let unread = self.notifications.unread_count();
 
+        // cmux look: near-black sidebar, tab rows with a status dot, a
+        // title line and a dim subtitle line, like the macOS app.
+        let white = Color32::from_rgb(232, 232, 236);
+        let dim = Color32::from_rgb(138, 138, 150);
+        let row_active = Color32::from_rgb(31, 31, 39);
+        let row_hover = Color32::from_rgb(22, 22, 28);
+        let dot_green = Color32::from_rgb(53, 196, 141);
+        let dot_grey = Color32::from_rgb(90, 90, 100);
+        let accent = egui_color(self.accent);
+
         egui::SidePanel::left("sidebar")
             .resizable(true)
-            .default_width(240.0)
+            .default_width(248.0)
             .show(ctx, |ui| {
-                ui.heading("cmux-windows");
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("cmux").size(18.0).strong().color(white));
+                    ui.label(RichText::new("windows").size(11.0).color(dim));
+                });
+                ui.add_space(4.0);
                 ui.separator();
+                ui.add_space(4.0);
                 egui::ScrollArea::vertical().show(ui, |ui| {
                     for (idx, tab) in self.tabs.iter().enumerate() {
                         let active = idx == self.active_tab;
@@ -783,46 +814,139 @@ impl CmuxApp {
                         let branch = focused
                             .and_then(|p| p.git_branch.clone())
                             .unwrap_or_default();
+                        let note = focused.and_then(|p| p.last_notification.clone());
                         let tab_unread: u32 = tab.panes.values().map(|p| p.unread).sum();
                         let attention = tab.panes.values().any(|p| p.attention);
+                        let exited = self
+                            .panes
+                            .get(&tab.focused)
+                            .map(|s| s.exited)
+                            .unwrap_or(false);
+                        let subtitle = if let Some(note) = &note {
+                            note.clone()
+                        } else if !branch.is_empty() {
+                            format!("{cwd}  \u{e0a0} {branch}")
+                        } else {
+                            cwd.clone()
+                        };
 
-                        ui.horizontal(|ui| {
-                            let mut label = title.clone();
-                            if !cwd.is_empty() {
-                                label.push_str(&format!("  ·  {cwd}"));
-                            }
-                            if !branch.is_empty() {
-                                label.push_str(&format!("   {branch}"));
-                            }
-                            if tab_unread > 0 {
-                                label.push_str(&format!("  ({tab_unread})"));
-                            }
-                            let resp = ui.selectable_label(active, label);
-                            if resp.clicked() {
+                        let (rect, resp) = ui.allocate_exact_size(
+                            Vec2::new(ui.available_width(), 48.0),
+                            Sense::click(),
+                        );
+                        let hovered = resp.hovered();
+                        if active {
+                            ui.painter().rect_filled(rect, 6.0, row_active);
+                            // Blue bar on the left edge of the active row.
+                            let bar = Rect::from_min_size(
+                                egui::pos2(rect.min.x, rect.min.y + 8.0),
+                                Vec2::new(3.0, rect.height() - 16.0),
+                            );
+                            ui.painter().rect_filled(bar, 1.5, accent);
+                        } else if hovered {
+                            ui.painter().rect_filled(rect, 6.0, row_hover);
+                        }
+                        // Status dot: blue when a pane needs attention,
+                        // green while the shell runs, grey when it exited.
+                        let dot_color = if attention {
+                            accent
+                        } else if exited {
+                            dot_grey
+                        } else {
+                            dot_green
+                        };
+                        ui.painter().circle_filled(
+                            egui::pos2(rect.min.x + 16.0, rect.min.y + 15.0),
+                            3.5,
+                            dot_color,
+                        );
+                        // Title + subtitle, truncated to the row width.
+                        let text_rect = Rect::from_min_max(
+                            egui::pos2(rect.min.x + 30.0, rect.min.y + 5.0),
+                            egui::pos2(rect.max.x - 10.0, rect.max.y - 5.0),
+                        );
+                        ui.scope_builder(
+                            egui::UiBuilder::new()
+                                .max_rect(text_rect)
+                                .layout(Layout::top_down(Align::LEFT)),
+                            |ui| {
+                                ui.add(
+                                    egui::Label::new(
+                                        RichText::new(title.clone()).size(13.0).color(white),
+                                    )
+                                    .truncate(),
+                                );
+                                if !subtitle.is_empty() {
+                                    ui.add(
+                                        egui::Label::new(
+                                            RichText::new(subtitle).size(11.0).color(dim),
+                                        )
+                                        .truncate(),
+                                    );
+                                }
+                            },
+                        );
+                        // Unread badge on the right.
+                        if tab_unread > 0 {
+                            let center =
+                                egui::pos2(rect.max.x - 16.0, rect.center().y);
+                            ui.painter().circle_filled(center, 8.0, accent);
+                            ui.painter().text(
+                                center,
+                                Align2::CENTER_CENTER,
+                                tab_unread.to_string(),
+                                egui::FontId::new(10.0, FontFamily::Proportional),
+                                white,
+                            );
+                        } else if self.tabs.len() > 1 && hovered {
+                            ui.painter().text(
+                                egui::pos2(rect.max.x - 14.0, rect.center().y),
+                                Align2::CENTER_CENTER,
+                                "\u{d7}",
+                                egui::FontId::new(14.0, FontFamily::Proportional),
+                                dim,
+                            );
+                        }
+                        if resp.clicked() {
+                            let close_zone = tab_unread == 0
+                                && self.tabs.len() > 1
+                                && hovered
+                                && resp
+                                    .interact_pointer_pos()
+                                    .map(|p| p.x > rect.max.x - 24.0)
+                                    .unwrap_or(false);
+                            if close_zone {
+                                close_tab = Some(idx);
+                            } else {
                                 switch_to = Some(idx);
                             }
-                            if attention {
-                                ui.colored_label(egui_color(self.accent), "●");
-                            }
-                            if self.tabs.len() > 1 && ui.small_button("×").clicked() {
-                                close_tab = Some(idx);
-                            }
-                        });
-                        if let Some(note) = focused.and_then(|p| p.last_notification.clone()) {
-                            ui.weak(format!("  ↳ {note}"));
                         }
+                        ui.add_space(2.0);
                     }
                 });
                 ui.separator();
-                if ui.button("+ New Tab  (Ctrl+T)").clicked() {
+                ui.add_space(4.0);
+                if ui
+                    .add_sized(
+                        Vec2::new(ui.available_width(), 30.0),
+                        egui::Button::new("+  New Tab"),
+                    )
+                    .clicked()
+                {
                     new_tab = true;
                 }
                 let notif_label = if unread > 0 {
-                    format!("Notifications ({unread})")
+                    format!("Notifications  ({unread})")
                 } else {
                     "Notifications".to_string()
                 };
-                if ui.button(notif_label).clicked() {
+                if ui
+                    .add_sized(
+                        Vec2::new(ui.available_width(), 30.0),
+                        egui::Button::new(notif_label),
+                    )
+                    .clicked()
+                {
                     show_notifications = true;
                 }
             });
@@ -906,6 +1030,11 @@ impl CmuxApp {
 
     fn draw_status_bar(&mut self, ctx: &egui::Context) {
         egui::TopBottomPanel::bottom("statusbar").show(ctx, |ui| {
+            let r = ui.max_rect();
+            ui.painter().line_segment(
+                [r.left_top(), r.right_top()],
+                Stroke::new(1.0_f32, egui_color(self.border)),
+            );
             ui.horizontal(|ui| {
                 if let Some(tab) = self.tabs.get(self.active_tab) {
                     if let Some(pane) = tab.panes.get(&tab.focused) {
@@ -992,7 +1121,7 @@ fn render_node(
             first,
             second,
         } => {
-            let gap = 4.0;
+            let gap = 6.0;
             let (r1, r2) = match direction {
                 SplitDirection::Vertical => {
                     let w1 = (rect.width() * *ratio - gap / 2.0).max(0.0);
@@ -1015,19 +1144,6 @@ fn render_node(
                     )
                 }
             };
-            // Divider strip between the two children.
-            let divider = match direction {
-                SplitDirection::Vertical => Rect::from_min_size(
-                    egui::pos2(r1.max.x, rect.min.y),
-                    Vec2::new(gap, rect.height()),
-                ),
-                SplitDirection::Horizontal => Rect::from_min_size(
-                    egui::pos2(rect.min.x, r1.max.y),
-                    Vec2::new(rect.width(), gap),
-                ),
-            };
-            ui.painter()
-                .rect_filled(divider, 0.0, Color32::from_rgb(69, 71, 90));
             render_node(ui, first, focused, infos, panes, rc, pane_rects, r1)
                 .or_else(|| render_node(ui, second, focused, infos, panes, rc, pane_rects, r2))
         }
@@ -1054,13 +1170,15 @@ fn render_pane(
     let focused = focused == pane_id;
     let attention = info.attention;
 
-    // Resize the PTY to fit the pane.
-    let cols = ((rect.width() / rc.char_w) as usize).max(1);
-    let rows = ((rect.height() / rc.line_h) as usize).max(1);
+    // Terminal text sits on the pane surface, inset from the rounded border.
+    let pad_x = 8.0;
+    let pad_y = 6.0;
+    let cols = (((rect.width() - 2.0 * pad_x) / rc.char_w) as usize).max(1);
+    let rows = (((rect.height() - 2.0 * pad_y) / rc.line_h) as usize).max(1);
     session.resize(cols, rows);
 
     // Background.
-    ui.painter().rect_filled(rect, 0.0, rc.bg);
+    ui.painter().rect_filled(rect, 6.0, rc.surface);
 
     // Cells, grouped into runs of equal style on the same line.
     let cells = session.grid.cells();
@@ -1087,8 +1205,8 @@ fn render_pane(
                  ui: &Ui,
                  rc: &RenderCtx| {
         if let Some((line, col0, col1, fg, bg, bold, underline, text)) = run.take() {
-            let x = rect.min.x + col0 as f32 * rc.char_w;
-            let y = rect.min.y + line as f32 * rc.line_h;
+            let x = rect.min.x + pad_x + col0 as f32 * rc.char_w;
+            let y = rect.min.y + pad_y + line as f32 * rc.line_h;
             if let Some(bg) = bg {
                 ui.painter().rect_filled(
                     Rect::from_min_size(
@@ -1155,8 +1273,8 @@ fn render_pane(
     // Cursor block.
     let (cursor_line, cursor_col) = session.grid.cursor();
     if cursor_line < session.grid.rows() && cursor_col < session.grid.cols() {
-        let cx = rect.min.x + cursor_col as f32 * rc.char_w;
-        let cy = rect.min.y + cursor_line as f32 * rc.line_h;
+        let cx = rect.min.x + pad_x + cursor_col as f32 * rc.char_w;
+        let cy = rect.min.y + pad_y + cursor_line as f32 * rc.line_h;
         ui.painter().rect_filled(
             Rect::from_min_size(egui::pos2(cx, cy), Vec2::new(rc.char_w, rc.line_h)),
             0.0,
@@ -1171,29 +1289,26 @@ fn render_pane(
                 Align2::LEFT_TOP,
                 cell.ch.to_string(),
                 rc.font_id.clone(),
-                rc.bg,
+                rc.surface,
             );
         }
     }
 
-    // Attention ring (blue, like cmux) around panes that need attention.
-    if attention {
-        ui.painter().rect_stroke(
-            rect.shrink(1.0),
-            0.0,
-            Stroke::new(2.0_f32, rc.accent),
-            egui::StrokeKind::Outside,
-        );
-    }
-    // Thin border around the focused pane.
-    if focused {
-        ui.painter().rect_stroke(
-            rect.shrink(1.0),
-            0.0,
-            Stroke::new(1.0_f32, Color32::from_rgb(88, 91, 112)),
-            egui::StrokeKind::Outside,
-        );
-    }
+    // Border: blue ring when a pane needs attention, blue when focused,
+    // subtle otherwise.
+    let (border_w, border_color) = if attention {
+        (2.0_f32, rc.accent)
+    } else if focused {
+        (1.5_f32, rc.accent)
+    } else {
+        (1.0_f32, rc.border)
+    };
+    ui.painter().rect_stroke(
+        rect.shrink(1.0),
+        6.0,
+        Stroke::new(border_w, border_color),
+        egui::StrokeKind::Outside,
+    );
 
     // Interaction: click to focus, wheel to scroll back.
     let response = ui.interact(rect, ui.id().with(pane_id), Sense::click());

@@ -28,9 +28,11 @@ pub const DEFAULT_NOTIFY_PORT: u16 = 45931;
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default)]
 pub struct Theme {
-    /// Terminal background, `#rrggbb`.
+    /// Window background (gaps, sidebar, status bar), `#rrggbb`.
     pub background: String,
-    /// Default terminal foreground, `#rrggbb`.
+    /// Terminal pane background, `#rrggbb`.
+    pub surface: String,
+    /// Terminal foreground, `#rrggbb`.
     pub foreground: String,
     /// Cursor colour, `#rrggbb`.
     pub cursor: String,
@@ -38,16 +40,20 @@ pub struct Theme {
     pub accent: String,
     /// Selection background, `#rrggbb`.
     pub selection: String,
+    /// Subtle border colour for panes and separators, `#rrggbb`.
+    pub border: String,
 }
 
 impl Default for Theme {
     fn default() -> Self {
         Self {
-            background: "#1e1e2e".to_string(),
-            foreground: "#cdd6f4".to_string(),
-            cursor: "#f5e0dc".to_string(),
+            background: "#0a0a0d".to_string(),
+            surface: "#141419".to_string(),
+            foreground: "#e8e8ec".to_string(),
+            cursor: "#e8e8ec".to_string(),
             accent: "#4c71f2".to_string(),
-            selection: "#45475a".to_string(),
+            selection: "#262633".to_string(),
+            border: "#232329".to_string(),
         }
     }
 }
@@ -104,10 +110,12 @@ struct PartialConfig {
 #[serde(default)]
 struct PartialTheme {
     background: Option<String>,
+    surface: Option<String>,
     foreground: Option<String>,
     cursor: Option<String>,
     accent: Option<String>,
     selection: Option<String>,
+    border: Option<String>,
 }
 
 /// Parse a `#rrggbb` colour into `[r, g, b]`. Accepts an optional leading `#`.
@@ -163,6 +171,9 @@ impl Config {
             if let Some(v) = theme.background {
                 self.theme.background = v;
             }
+            if let Some(v) = theme.surface {
+                self.theme.surface = v;
+            }
             if let Some(v) = theme.foreground {
                 self.theme.foreground = v;
             }
@@ -174,6 +185,9 @@ impl Config {
             }
             if let Some(v) = theme.selection {
                 self.theme.selection = v;
+            }
+            if let Some(v) = theme.border {
+                self.theme.border = v;
             }
         }
         if let Some(keys) = p.keys {
@@ -262,7 +276,7 @@ mod tests {
         assert_eq!(cfg.font_size, 14.0);
         assert_eq!(cfg.theme.background, "#000000");
         // Untouched theme keys keep their defaults.
-        assert_eq!(cfg.theme.foreground, "#cdd6f4");
+        assert_eq!(cfg.theme.foreground, "#e8e8ec");
         assert_eq!(cfg.notify_port, DEFAULT_NOTIFY_PORT);
     }
 
