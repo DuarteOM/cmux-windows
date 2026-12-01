@@ -52,6 +52,7 @@ fn print_help() {
     println!("Keyboard shortcuts: Ctrl+T new tab, Ctrl+D split right,");
     println!("  Ctrl+Shift+D split down, Ctrl+1..9 jump to tab, Ctrl+B sidebar,");
     println!("  Ctrl+I notifications, Ctrl+Shift+U latest unread, Ctrl+K clear.");
+    println!("  Ctrl+V (or Shift+Insert, or right-click) pastes the clipboard");
 }
 
 /// `cmux-windows notify`: deliver a notification to the running app over

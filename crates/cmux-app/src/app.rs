@@ -419,11 +419,22 @@ impl CmuxApp {
         }
     }
 
+    fn paste_text(&mut self, text: &str) {
+        if text.is_empty() {
+            return;
+        }
+        // O egui-winit já converteu `\r\n` em `\n` no evento Paste;
+        // repomos os fins de linha do Windows para um colar de várias
+        // linhas executar linha a linha no PowerShell, como no
+        // Windows Terminal.
+        let normalized = text.replace("\r\n", "\n").replace('\n', "\r\n");
+        self.write_focused(normalized.as_bytes());
+    }
+
     fn paste_from_clipboard(&mut self) {
         if let Some(clipboard) = self.clipboard.as_mut() {
             if let Ok(text) = clipboard.get_text() {
-                // Paste as-is; the shell handles any newlines.
-                self.write_focused(text.as_bytes());
+                self.paste_text(&text);
             }
         }
     }
@@ -588,6 +599,13 @@ impl CmuxApp {
         let events = ctx.input(|i| i.events.clone());
         for event in &events {
             match event {
+                // Colar: o egui-winit interceta o Ctrl+V / Ctrl+Shift+V /
+                // Shift+Insert e transforma-o num evento Paste com o texto
+                // do clipboard — nunca chega um evento Key com a tecla V,
+                // por isso o ramo Ctrl+V em baixo, sozinho, nunca dispara.
+                egui::Event::Paste(text) => {
+                    self.paste_text(text);
+                }
                 egui::Event::Key {
                     key,
                     pressed,
@@ -760,13 +778,30 @@ impl CmuxApp {
                 let infos = &mut tab.panes;
                 let panes = &mut self.panes;
                 let pane_rects = &mut self.pane_rects;
-                let clicked = render_node(ui, root, focused, infos, panes, &rc, pane_rects, area);
+                let mut paste_request = false;
+                let clicked = render_node(
+                    ui,
+                    root,
+                    focused,
+                    infos,
+                    panes,
+                    &rc,
+                    pane_rects,
+                    area,
+                    &mut paste_request,
+                );
                 if let Some(id) = clicked {
                     tab.focused = id;
                     if let Some(pane) = tab.panes.get_mut(&id) {
                         pane.attention = false;
                         pane.unread = 0;
                     }
+                }
+                // Botão direito num painel: cola o clipboard nesse painel
+                // (o foco já foi atualizado em cima). É o comportamento do
+                // Windows Terminal quando não há texto selecionado.
+                if paste_request {
+                    self.paste_from_clipboard();
                 }
             });
     }
@@ -1112,9 +1147,20 @@ fn render_node(
     rc: &RenderCtx,
     pane_rects: &mut HashMap<PaneId, Rect>,
     rect: Rect,
+    paste_request: &mut bool,
 ) -> Option<PaneId> {
     match node {
-        SplitNode::Pane(id) => render_pane(ui, *id, focused, infos, panes, rc, pane_rects, rect),
+        SplitNode::Pane(id) => render_pane(
+            ui,
+            *id,
+            focused,
+            infos,
+            panes,
+            rc,
+            pane_rects,
+            rect,
+            paste_request,
+        ),
         SplitNode::Split {
             direction,
             ratio,
@@ -1144,8 +1190,10 @@ fn render_node(
                     )
                 }
             };
-            render_node(ui, first, focused, infos, panes, rc, pane_rects, r1)
-                .or_else(|| render_node(ui, second, focused, infos, panes, rc, pane_rects, r2))
+            render_node(ui, first, focused, infos, panes, rc, pane_rects, r1, paste_request)
+                .or_else(|| {
+                    render_node(ui, second, focused, infos, panes, rc, pane_rects, r2, paste_request)
+                })
         }
     }
 }
@@ -1160,6 +1208,7 @@ fn render_pane(
     rc: &RenderCtx,
     pane_rects: &mut HashMap<PaneId, Rect>,
     rect: Rect,
+    paste_request: &mut bool,
 ) -> Option<PaneId> {
     let Some(session) = panes.get_mut(&pane_id) else {
         return None;
@@ -1323,6 +1372,10 @@ fn render_pane(
     }
     pane_rects.insert(pane_id, rect);
 
+    if response.secondary_clicked() {
+        *paste_request = true;
+        return Some(pane_id);
+    }
     if response.clicked() {
         Some(pane_id)
     } else {

@@ -51,6 +51,7 @@ cargo install --path crates/cmux-app
 | `Ctrl+Shift+M` | Mark all notifications read |
 | `Ctrl+=` / `Ctrl+-` / `Ctrl+0` | Font bigger / smaller / reset |
 | `Ctrl+K` | Clear scrollback |
+| `Ctrl+V` / `Ctrl+Shift+V` / `Shift+Insert` / right-click | Paste clipboard into the focused pane |
 | `Ctrl+Q` | Quit |
 
 Shortcuts can be overridden in the config file, e.g.:
